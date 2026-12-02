@@ -1,0 +1,107 @@
+using UnityEngine;
+using UnityEngine.UIElements;
+
+public class MenedzerGry : MonoBehaviour
+{
+    [Header("Ustawienia Gry")]
+    public float limitWody = 500f;
+    public float czasDoWygranej = 60f;
+    public float tempoWycieku = 3f;
+
+    public static float StratyWody = 0f;
+
+    private Label licznikTekst;
+    private Label komunikatTekst;
+    private Button przyciskStart;
+
+    private bool graZakonczona = false;
+    private bool czyGraWystartowala = false;
+
+    private void OnEnable()
+    {
+        StratyWody = 0f;
+        graZakonczona = false;
+        czyGraWystartowala = false;
+
+        Time.timeScale = 0f;
+
+        var uiDoc = GetComponent<UIDocument>();
+        if (uiDoc != null && uiDoc.rootVisualElement != null)
+        {
+            licznikTekst = uiDoc.rootVisualElement.Q<Label>("LicznikWody");
+            komunikatTekst = uiDoc.rootVisualElement.Q<Label>("KomunikatKoncowy");
+
+            przyciskStart = uiDoc.rootVisualElement.Q<Button>("PrzyciskStart");
+
+            if (komunikatTekst != null) komunikatTekst.text = "";
+
+            if (przyciskStart != null)
+            {
+                przyciskStart.style.display = DisplayStyle.Flex;
+                przyciskStart.RegisterCallback<ClickEvent>(OnStartClicked);
+            }
+        }
+    }
+
+    private void OnStartClicked(ClickEvent evt)
+    {
+        czyGraWystartowala = true;
+        Time.timeScale = 1f; 
+
+        if (przyciskStart != null)
+        {
+            przyciskStart.style.display = DisplayStyle.None; 
+        }
+
+        Debug.Log("[SYSTEM] Symulacja sieci została uruchomiona przez gracza.");
+    }
+
+    private void Update()
+    {
+        if (!czyGraWystartowala || graZakonczona) return;
+
+        Rura[] wszystkieRury = FindObjectsByType<Rura>(FindObjectsSortMode.None);
+        foreach (var rura in wszystkieRury)
+        {
+            if (rura.czyPeknieta)
+            {
+                StratyWody += tempoWycieku * Time.deltaTime;
+            }
+        }
+
+        czasDoWygranej -= Time.deltaTime;
+        if (licznikTekst != null)
+        {
+            licznikTekst.text = $"ZUŻYCIE: {Mathf.FloorToInt(StratyWody)} / {limitWody} L\nCZAS DO KOŃCA: {Mathf.Max(0, Mathf.FloorToInt(czasDoWygranej))} s";
+        }
+
+        if (StratyWody >= limitWody)
+        {
+            ZakonczGre(false);
+        }
+        else if (czasDoWygranej <= 0f)
+        {
+            ZakonczGre(true);
+        }
+    }
+
+    private void ZakonczGre(bool czyWygrana)
+    {
+        graZakonczona = true;
+        Time.timeScale = 0f;
+
+        if (komunikatTekst != null)
+        {
+            if (czyWygrana)
+            {
+                komunikatTekst.text = "WYGRANA!\nMiasto uratowane.";
+                komunikatTekst.style.color = new StyleColor(Color.green);
+            }
+            else
+            {
+                komunikatTekst.text = "PRZEGRANA!\nPrzekroczono limit strat.";
+                komunikatTekst.style.color = new StyleColor(Color.red);
+            }
+        }
+    }
+}
