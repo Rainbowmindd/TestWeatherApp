@@ -3,30 +3,27 @@
 | | |
 |---|---|
 | Przedmiot audytu | Aplikacja webowa: Next.js, Spring Boot, MongoDB |
-| Zakres | Hipotezy Osoby B: WA-08–WA-15 oraz WA-18 |
+| Zakres | Dziewięć ocenionych pozycji: WA-01–WA-09 |
 | Klasyfikacja | OWASP Top 10:2025 |
-| Wersja raportu | 1.1 |
-| Data przeglądu | 02.12.2026 (przegląd statyczny i późniejsza weryfikacja lokalna) |
-| Autor | Osoba B |
+| Wersja raportu | 1.3 |
+| Data przeglądu | 02.12.2026 (audyt pierwotny); 03.12.2026 (lokalne testy Burp) |
 | Poufność | Poufne. W raporcie celowo zredagowano wartość hasła widoczną w repozytorium. |
-
-> **Uwaga o zakresie dowodów.** Po statycznym przeglądzie uruchomiono frontend i backend lokalnie oraz wykonano testy HTTP ograniczone do localhost. MongoDB działało w odizolowanym kontenerze bez wolumenu i z portem przypiętym wyłącznie do `127.0.0.1`. Adresy Open-Meteo i Nominatim nadpisano lokalnym stubem; nie wysłano żądań do tych usług ani do wdrożenia produkcyjnego. Wyniki testów poniżej odzwierciedlają weryfikację wykonaną 02.12.2026, a nie testy przeprowadzone przed pierwszą wersją raportu.
 
 ## 1. Podsumowanie
 
-Przegląd objął dziewięć hipotez przypisanych Osobie B. Potwierdzono siedem znalezisk lub istotnych luk hardeningowych:
+`npm audit` wykrył 16 podatnych wpisów pakietów w pełnym drzewie (3 krytyczne, 10 wysokich, 2 umiarkowane, 1 niski) oraz 5 w drzewie produkcyjnym (1 krytyczny, 4 wysokie). Są to wpisy pakietów, nie liczba unikalnych CVE. Przegląd kodu i konfiguracji ujawnił kolejne hipotezy; te, które miały mierzalne zachowanie HTTP, następnie zweryfikowano lokalnie w Burp Proxy/Repeater. Łącznie oceniono dziewięć pozycji: siedem potwierdzonych znalezisk lub luk hardeningowych oraz dwa testy, które nie wykazały podatności.
 
-1. Zależność Next.js w wersji `15.3.4` mieści się w zakresach wielu aktualnych advisories; `npm audit` oznaczył ją jako krytyczną. Aplikacja korzysta z App Routera. (WA-15)
-2. Docker Compose publikuje MongoDB na porcie hosta `27017`, bez konfiguracji uwierzytelniania. Każdy, kto może połączyć się z tym portem, może próbować uzyskać dostęp do bazy. (WA-14)
-3. Hasło administratora znajduje się w śledzonym pliku `backend/.env` i w konfiguracji źródłowej; wartość została pominięta w raporcie. To częściowo pokrywa się z hipotezą WA-01 Osoby A. (WA-18)
-4. Błędne logowanie zwraca HTTP 500 z komunikatem `Bad credentials`; przy błędach Mongo odpowiedź ujawnia także szczegóły wyjątku. (WA-08)
-5. Parametry `top=0` i `top=-1` powodują HTTP 500 zamiast kontrolowanego błędu 4xx; wartości spoza zakresu geograficznego są przyjmowane i zawijane do innego zakresu. (WA-09)
-6. Każde żądanie pogody zalogowanego użytkownika wywołało lokalny stub geocodingu; testy potwierdziły brak cache/limitu w tym przepływie, bez kontaktu z Nominatim. (WA-10)
-7. Odpowiedź lokalnego frontendu nie zawierała CSP, X-Frame-Options, X-Content-Type-Options ani Referrer-Policy. (WA-13)
+1. **WA-01 — zależności:** Next.js `15.3.4` mieścił się w zakresie advisory oznaczonego przez `npm audit` jako krytyczne.
+2. **WA-02 — konfiguracja MongoDB:** Compose publikuje nieautoryzowaną bazę na porcie hosta; osiągalności z innych hostów nie sprawdzono.
+3. **WA-03 — sekret w repozytorium:** śledzony `backend/.env` zawiera poświadczenie administratora; jego użycia w produkcji nie potwierdzono.
+4. **WA-04 — geocoding:** przegląd kodu i test z lokalnym stubem wykazały wywołanie reverse geocodingu dla zalogowanych użytkowników bez widocznego cache/limitu.
+5. **WA-05 — obsługa błędów:** Burp potwierdził odrzucenie błędnego logowania kodem 401 przez frontend, ale body ujawniło `Internal server error: Bad credentials`.
+6. **WA-06 — walidacja:** Burp potwierdził, że `top=0` zwraca szczegółowy 500.
+7. **WA-07 — CORS:** Burp otrzymał dane dla origin localhost; testowany obcy origin został odrzucony kodem 403. Nie potwierdzono obejścia CORS.
+8. **WA-08 — wylogowanie:** Burp potwierdził 401 przy ponownym użyciu starego `SESSION`; nie potwierdzono obejścia uwierzytelniania.
+9. **WA-09 — nagłówki:** Burp potwierdził brak badanych nagłówków w lokalnej odpowiedzi `/login`.
 
-`npm audit` zgłosił 16 podatnych wpisów pakietów: 3 krytyczne, 10 wysokich, 2 umiarkowane i 1 niskie. Audyt produkcyjnego drzewa (`--omit=dev`) zgłosił 5 wpisów: 1 krytyczny i 4 wysokie. Te liczby to podsumowanie pakietów wg npm, a nie liczba unikalnych CVE. Nie wszystkie advisory dla zależności pośrednich zostały osobno ocenione pod kątem osiągalności.
-
-WA-11 potwierdziło niespójność CORS, która blokuje skonfigurowaną domenę Render; nie daje ona obcej domenie dostępu. WA-12 potwierdziło, że przeglądarka zachowuje stare ciasteczko `SESSION`, ale backend unieważnia sesję i odrzuca jego ponowne użycie. Nie potwierdzono więc obejścia uwierzytelniania. W WA-13 oceniono wyłącznie lokalne odpowiedzi HTTP; nie można przenosić wyniku na produkcyjny reverse proxy/TLS. Dodatkowe obserwacje konfiguracyjne przy WA-14 nie są wliczane jako osobne znaleziska.
+WA-07 potwierdziło, że lokalny origin otrzymuje odpowiedź z danymi, a testowany obcy origin jest odrzucany; nie wykazano dostępu cross-origin dla obcej domeny. WA-08 potwierdziło, że backend odrzuca stare ciasteczko `SESSION` kodem 401. Nie potwierdzono więc obejścia uwierzytelniania. W WA-09 oceniono wyłącznie lokalne odpowiedzi HTTP; nie można przenosić wyniku na produkcyjny reverse proxy/TLS. Dodatkowe obserwacje konfiguracyjne przy WA-02 nie są wliczane jako osobne znaleziska.
 
 | Waga | Liczba potwierdzonych znalezisk |
 |---|---:|
@@ -35,7 +32,7 @@ WA-11 potwierdziło niespójność CORS, która blokuje skonfigurowaną domenę 
 | Średnia | 2 |
 | Niska | 2 |
 
-WA-18 dotyczy poświadczenia administratora i pokrywa się przyczynowo z WA-01 Osoby A. W raporcie Osoby B jest udokumentowane jako dowód przechowywania sekretu w repozytorium, ale w raporcie zbiorczym nie należy liczyć tego samego problemu dwukrotnie.
+WA-03 dotyczy poświadczenia administratora i może pokrywać się przyczynowo z innym znaleziskiem w raporcie zbiorczym. Należy połączyć dowody i nie liczyć tej samej przyczyny dwukrotnie.
 
 ## 2. Zakres, zasady i wyłączenia
 
@@ -47,7 +44,7 @@ Przejrzano lokalne repozytorium testowe, w szczególności:
 - frontend: konfiguracja Next.js, endpoint wylogowania i zależności npm;
 - pliki konfiguracyjne i śledzone pliki repozytorium dotyczące sekretów oraz CI.
 
-Audyt obejmował WA-08, WA-09, WA-10, WA-11, WA-12, WA-13, WA-14, WA-15 i WA-18 z `AUDIT_ROADMAP_OSOBA_B.md`.
+Audyt obejmował dziewięć pozycji: WA-01, WA-02, WA-03, WA-04, WA-05, WA-06, WA-07, WA-08 i WA-09.
 
 ### 2.2. Rodzaj audytu i dostęp
 
@@ -55,7 +52,7 @@ Był to statyczny przegląd kodu i konfiguracji, SCA frontendu oraz ograniczone 
 
 ### 2.3. Zasady bezpieczeństwa testów
 
-- Nie wykonywano żądań do Nominatim ani Open-Meteo.
+- W pierwotnych testach WA-04 nie wysyłano żądań do Nominatim ani Open-Meteo; użyto lokalnego stubu. Dla jednego żądania pogodowego Burp w WA-07 nie zachowano logu upstream, więc nie można potwierdzić, czy wywołało usługę zewnętrzną.
 - Nie uruchamiano komend enumerujących dane MongoDB.
 - Nie uruchamiano testów obciążeniowych, brute force ani skanerów przeciwko działającej aplikacji.
 - Wartość poświadczenia administratora z `backend/.env` nie jest publikowana.
@@ -64,9 +61,9 @@ Był to statyczny przegląd kodu i konfiguracji, SCA frontendu oraz ograniczone 
 ### 2.4. Ograniczenia
 
 - Nie potwierdzono dostępności MongoDB z innych hostów ani zachowania reverse proxy na produkcji.
-- Nie wykonano testów Burp Suite/ZAP ani testów TLS; wykonano zrzuty ekranu lokalnej strony i odpowiedzi, dołączone do tej rozmowy.
+- Testy Burp ograniczono do lokalnych endpointów wymienionych w raporcie. Nie użyto ZAP ani nie testowano TLS lub środowiska produkcyjnego.
 - `gitleaks`, Trivy i OWASP Dependency-Check nie były dostępne w środowisku; pełnego skanu historii sekretów, obrazów kontenerów ani zależności Java nie wykonano.
-- `npm audit` korzysta z dynamicznego źródła advisory. Wynik należy rozumieć jako stan z dnia audytu i może się zmieniać.
+- `npm audit` korzysta z dynamicznego źródła advisory, więc wynik może się zmieniać.
 
 ## 3. Przebieg audytu
 
@@ -91,21 +88,20 @@ Waga jest oceną audytora w kontekście aplikacji. Dla alertów SCA podano równ
 
 ### 3.2. Kroki wykonane
 
-1. Odczytano pełną roadmapę i wycinek Osoby B, aby ustalić przypisane hipotezy oraz granice testowania.
-2. Zweryfikowano źródłowe przepływy WA-08–WA-14, w tym obsługę wyjątków, budowę zapytań do geocodingu, walidację, konfiguracje CORS, wylogowanie i publikację portu MongoDB.
+1. Ustalono zakres audytu oraz granice testowania na podstawie dostępnych materiałów.
+2. Zweryfikowano źródłowe przepływy WA-02 oraz WA-04–WA-09, w tym obsługę wyjątków, budowę zapytań do geocodingu, walidację, konfiguracje CORS, wylogowanie i publikację portu MongoDB.
 3. Sprawdzono pliki śledzone przez Git pod kątem `backend/.env`, plików `.class` i workflow CI. Wartość poświadczenia została zredagowana; sprawdzono jedynie nazwę zmiennej i fakt śledzenia pliku.
 4. W katalogu `frontend` uruchomiono `npm.cmd audit --json` oraz `npm.cmd audit --omit=dev --json`. Oba polecenia zakończyły się kodem 1, ponieważ wykryły advisory; ich podsumowania i pakiety zostały odczytane.
 5. Porównano użyte nazwy i przypisania OWASP z oficjalną listą Top 10:2025 oraz opisami odpowiednich kategorii.
 6. Zbudowano backend poleceniem `backend/mvnw.cmd -q -DskipTests package` i uruchomiono frontend Next dev na localhost. Testowy backend działał z Java 17 i łączył się z MongoDB 7 uruchomionym w kontenerze tymczasowym; port Mongo był przypięty do `127.0.0.1`.
-7. Nadpisano URL-e pogodowe i geocodingu lokalnym stubem na `127.0.0.1:18080`. Zweryfikowano liczbę wywołań stubu dla dwóch żądań z sesją i jednego bez sesji; nie wykonano połączeń do Open-Meteo ani Nominatim.
-8. Wysłano lokalne żądania do logowania, panelu statystyk, endpointu pogody (tylko wartości błędne lub obsługiwane przez stub), preflight CORS oraz rejestracji/wylogowania konta tymczasowego. Zapisano statusy i zredagowano identyfikatory ciasteczek.
-9. Sprawdzono odpowiedź frontendowego `GET /login` i wykonano zrzuty ekranu lokalnej strony oraz podsumowania odpowiedzi HTTP.
+7. Dla WA-02 wykonano lokalny test połączenia z MongoDB bez poświadczeń. Dla WA-03 zweryfikowano logowanie konta administratora z poświadczeniem z lokalnego pliku; dla WA-04 użyto lokalnego stubu, aby policzyć wywołania geocodingu.
+8. Wykonano testy Burp Proxy/Repeater dla WA-05, WA-06, WA-07, WA-08 i WA-09; szczegółowe wyniki każdego testu opisano przy danej pozycji. Dla żądania pogodowego WA-07 nie zapisano logu upstream. Zrzuty zapisano w `audit-evidence/`.
 
 ### 3.3. Czego nie udało się sprawdzić
 
 - Czy port MongoDB z konfiguracji Compose jest osiągalny z innych hostów w sieci.
 - Czy produkcyjny frontend/reverse proxy dodaje nagłówki lub przekazuje TLS w sposób zgodny z konfiguracją lokalną.
-- Czy limity upstream Nominatim zostałyby faktycznie przekroczone lub skutkowały blokadą; użyto wyłącznie stubu lokalnego.
+- Czy limity upstream Nominatim zostałyby faktycznie przekroczone lub skutkowały blokadą. Test WA-04 używał stubu lokalnego; przy żądaniu pogodowym Burp WA-07 nie zachowano logu upstream.
 - Wynik skanowania Maven/Java Dependency-Check, Trivy, gitleaks oraz ZAP.
 
 ## 4. Narzędzia
@@ -120,30 +116,33 @@ Waga jest oceną audytora w kontekście aplikacji. Dla alertów SCA podano równ
 | Docker + MongoDB 7 | Izolowana lokalna baza bez uwierzytelniania; tylko port loopback |
 | Mock HTTP server Node.js | Odpowiedzi zastępcze dla Open-Meteo i Nominatim, wyłącznie localhost |
 | Next.js dev + Spring Boot uruchomione lokalnie | Testy odpowiedzi HTTP i zachowania sesji |
+| Burp Suite (Proxy → HTTP history, Repeater) | Lokalne retesty WA-05, WA-06, WA-07, WA-08 i WA-09 |
 
-Nie użyto Burp Suite, ZAP, Trivy, gitleaks ani OWASP Dependency-Check.
+Nie użyto ZAP, Trivy, gitleaks ani OWASP Dependency-Check.
 
-## 5. Tabela potwierdzonych znalezisk
+## 5. Tabela wyników hipotez
 
-| ID | Znalezisko | Waga | Kategoria OWASP Top 10:2025 |
-|---|---|---|---|
-| WA-15 | Podatne wersje zależności frontend, w tym Next.js | Krytyczna | A03 Software Supply Chain Failures |
-| WA-14 | MongoDB publikowane na porcie hosta bez uwierzytelniania | Wysoka | A02 Security Misconfiguration |
-| WA-18 | Poświadczenie administratora w śledzonym pliku repozytorium | Wysoka | A07 Authentication Failures; wtórnie A02 Security Misconfiguration |
-| WA-08 | Treść wyjątku może być zwracana klientowi | Średnia | A10 Mishandling of Exceptional Conditions |
-| WA-10 | Brak ograniczeń wywołań reverse geocoding dla zalogowanych użytkowników | Średnia | A06 Insecure Design |
-| WA-09 | Brak ograniczeń zakresu parametrów; `top=0`/ujemny zwraca szczegółowy 500 | Niska | A10 Mishandling of Exceptional Conditions; wtórnie A06 Insecure Design |
-| WA-13 | Brak podstawowych nagłówków bezpieczeństwa w lokalnej odpowiedzi frontendu | Niska | A02 Security Misconfiguration |
+| Nr | ID | Status | Wynik | Waga | Kategoria OWASP Top 10:2025 |
+|---:|---|---|---|---|---|
+| 1 | WA-01 | Potwierdzone | Podatne wersje zależności frontend, w tym Next.js | Krytyczna | A03 Software Supply Chain Failures |
+| 2 | WA-02 | Potwierdzone | MongoDB publikowane na porcie hosta bez uwierzytelniania | Wysoka | A02 Security Misconfiguration |
+| 3 | WA-03 | Potwierdzone | Poświadczenie administratora w śledzonym pliku repozytorium | Wysoka | A07 Authentication Failures; wtórnie A02 Security Misconfiguration |
+| 4 | WA-04 | Potwierdzone | Brak ograniczeń wywołań reverse geocoding dla zalogowanych użytkowników | Średnia | A06 Insecure Design |
+| 5 | WA-05 | Potwierdzone | Logowanie odrzuca błędne dane, ale komunikat wyjątku `Bad credentials` jest zwracany klientowi | Średnia | A10 Mishandling of Exceptional Conditions |
+| 6 | WA-06 | Potwierdzone | Brak ograniczeń zakresu parametrów; `top=0` zwraca szczegółowy 500 | Niska | A10 Mishandling of Exceptional Conditions; wtórnie A06 Insecure Design |
+| 7 | WA-07 | Niepotwierdzone jako podatność | Lokalny origin otrzymuje dane, a testowany obcy origin otrzymuje 403; nie wykazano obejścia CORS | — | Nie potwierdzono podatności A02 |
+| 8 | WA-08 | Niepotwierdzone jako podatność | Stare `SESSION` po wylogowaniu otrzymuje 401; nie wykazano obejścia uwierzytelniania | — | Nie potwierdzono podatności A07 |
+| 9 | WA-09 | Potwierdzone | Brak podstawowych nagłówków bezpieczeństwa w lokalnej odpowiedzi frontendu | Niska | A02 Security Misconfiguration |
 
 ## 6. Jak czytać wyniki
 
-WA-08, WA-09, WA-10, WA-14, WA-15, WA-18 i lokalny wynik WA-13 mają bezpośrednie dowody. Testy WA-10 używały stubu, a nie prawdziwych usług zewnętrznych. MongoDB testowano tylko na loopback.
+Pozycje 1–4 wynikają z audytu zależności oraz przeglądu kodu i konfiguracji; pozycje 5–9 dotyczą zachowania HTTP sprawdzonego w Burp. WA-07 i WA-08 są opisane jako wyniki testów, które nie potwierdziły podatności. Testy WA-04 używały lokalnego stubu; żądanie pogodowe z testu Burp WA-07 nie służy do oceny WA-04, ponieważ nie zebrano dla niego logu upstream. MongoDB testowano tylko na loopback.
 
-WA-11 i WA-12 są osobno opisane jako ustalenia testów, które nie wykazały nieautoryzowanego dostępu. Wyniki nie uzasadniają raportowania ich jako obejścia CORS lub obejścia wylogowania.
+WA-07 i WA-08 są osobno opisane jako ustalenia testów, które nie wykazały nieautoryzowanego dostępu. Wyniki nie uzasadniają raportowania ich jako obejścia CORS lub obejścia wylogowania.
 
 ## 7. Wyniki audytu
 
-### WA-15. Podatne wersje zależności frontend (waga krytyczna)
+### 1. WA-01. Podatne wersje zależności frontend (waga krytyczna)
 
 - **Waga:** krytyczna według podsumowania npm dla `next`; ocena ryzyka dla środowiska pozostaje zależna od warunków wdrożenia.
 - **Kategoria:** A03 Software Supply Chain Failures. Mapowanie prawidłowe: kategoria obejmuje podatne komponenty zewnętrzne.
@@ -165,8 +164,9 @@ WA-11 i WA-12 są osobno opisane jako ustalenia testów, które nie wykazały ni
 - **Scenariusz / wpływ:** publicznie dostępny serwer Next.js uruchamia framework z wersją mieszczącą się w zakresie co najmniej jednego krytycznego advisory. Możliwość wykorzystania konkretnego advisory zależy od warunków danego wdrożenia i nie była testowana. Pozostałe advisory dla zależności pośrednich wymagają osobnej oceny użycia i osiągalności.
 - **Rekomendacja:** zaktualizować do wspieranej, poprawionej wersji Next i zależności, następnie zweryfikować kompatybilność oraz powtórzyć SCA. `npm audit` wskazał wersję naprawczą Next `15.5.29`; nie wdrożono jej ani nie sprawdzono kompatybilności.
 - **Dowód runtime:** brak; nie wykonano testu eksploatacyjnego.
+- **Ograniczenie CI:** nie znaleziono śledzonych workflow pod `.github/workflows/`, więc nie oceniono przypinania akcji CI do SHA.
 
-### WA-14. MongoDB publikowane bez uwierzytelniania (waga wysoka)
+### 2. WA-02. MongoDB publikowane bez uwierzytelniania (waga wysoka)
 
 - **Waga:** wysoka, zależna od osiągalności portu z sieci.
 - **Kategoria:** A02 Security Misconfiguration. Mapowanie prawidłowe: domyślna/niebezpieczna konfiguracja usługi i niepotrzebnie publikowany port.
@@ -191,7 +191,7 @@ WA-11 i WA-12 są osobno opisane jako ustalenia testów, które nie wykazały ni
 - **Rekomendacja:** ograniczyć dostęp sieciowy do MongoDB, nie publikować portu na hoście bez potrzeby oraz wymagać uwierzytelniania.
 - **Dodatkowe obserwacje, niewliczone jako osobne podatności:** `backend/Dockerfile:1` używa obrazu JDK 24, podczas gdy `backend/pom.xml` deklaruje Java 17; Dockerfile nie ustawia użytkownika non-root. Nie potwierdzono efektywnego użytkownika uruchomieniowego ani wpływu tych rozbieżności na działającą usługę.
 
-### WA-18. Poświadczenie administratora w repozytorium (waga wysoka)
+### 3. WA-03. Poświadczenie administratora w repozytorium (waga wysoka)
 
 - **Waga:** wysoka w środowisku, które używa poświadczenia z repozytorium; użycia tego poświadczenia w produkcji nie sprawdzano.
 - **Kategoria:** A07 Authentication Failures, ponieważ OWASP wymienia domyślne i zakodowane hasła; wtórnie A02 Security Misconfiguration. **A08 Software or Data Integrity Failures nie jest właściwym mapowaniem**: samo śledzenie hasła nie dowodzi naruszenia integralności kodu lub artefaktów.
@@ -202,37 +202,12 @@ WA-11 i WA-12 są osobno opisane jako ustalenia testów, które nie wykazały ni
   ADMIN_PASSWORD=[REDACTED]
   ```
   Seeder pobiera tę zmienną przez `app.admin.password` i ustawia ją dla konta `admin`; szczegóły hasła nie są kopiowane.
-- **Dowód:** `backend/.env` jest śledzony przez Git i występuje w historii. Zawiera wartość zmiennej `ADMIN_PASSWORD`; ta sama konfiguracja zasila hasło konta `admin` tworzonego przez seeder, a aplikacja ma również wartość domyślną w `application.properties`. Wartość hasła nie została skopiowana do raportu. `gitleaks` nie był dostępny, więc pełnego skanu historii innych sekretów nie wykonano.
+- **Dowód:** `backend/.env` jest śledzony przez Git i występuje w historii. Zawiera wartość zmiennej `ADMIN_PASSWORD`; ta sama konfiguracja zasila hasło konta `admin` tworzonego przez seeder, a aplikacja ma również wartość domyślną w `application.properties`. Wartość hasła nie została skopiowana do raportu. Nie znaleziono śledzonych plików `.class`. `gitleaks` nie był dostępny, więc pełnego skanu historii innych sekretów nie wykonano.
 - **Test lokalny i wpływ:** logowanie konta `admin` na odizolowanej instancji zwróciło `200`, używając wartości z lokalnego `backend/.env`; sama wartość nie została ujawniona w raporcie ani logach. Nie testowano poświadczenia na wdrożeniu Render ani w innym środowisku.
 - **Rekomendacja:** unieważnić/zmienić ujawnione poświadczenie, przenieść sekrety poza Git i sprawdzić historię repozytorium lokalnym skanerem sekretów. Usunięcie pliku z bieżącej wersji nie usuwa go z historii.
-- **Uwaga o podziale pracy:** ten sam domyślny sekret wiąże się z WA-01 Osoby A. W zestawieniu wspólnym należy połączyć dowody i nie liczyć tej samej przyczyny dwukrotnie.
+- **Uwaga o pokrywaniu się ustaleń:** ten sam domyślny sekret może wiązać się z innym znaleziskiem. W zestawieniu wspólnym należy połączyć dowody i nie liczyć tej samej przyczyny dwukrotnie.
 
-### WA-08. Zwracanie treści wyjątków klientowi (waga średnia)
-
-- **Waga:** średnia. Treść zależy od wyjątku i może ujawniać szczegóły implementacji albo błędy dalszych usług; nie wykazano ujawnienia konkretnych danych w odpowiedzi runtime.
-- **Kategoria:** A10 Mishandling of Exceptional Conditions. Mapowanie prawidłowe; oficjalna kategoria obejmuje nieprawidłową obsługę błędów i wrażliwe komunikaty błędów (m.in. CWE-209). Nie klasyfikowano tego jako A02, ponieważ głównym mechanizmem jest obsługa wyjątków.
-- **Lokalizacja:** `backend/src/main/java/weather/forecast/app/common/GlobalExceptionHandler.java:14-18, 32-35`; `backend/src/main/java/weather/forecast/app/weather/WeatherController.java:41-42, 57-58`.
-- **Podatny fragment:**
-  ```java
-  @ExceptionHandler(Exception.class)
-  public ResponseEntity<String> handleOtherErrors(Exception ex) {
-      return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-              .body("Internal server error: " + ex.getMessage());
-  }
-  ```
-- **Dowód:** handler `ResponseStatusException` zwraca `ex.getReason()`, handler ogólny zwraca `"Internal server error: " + ex.getMessage()`, a kontroler pogody opakowuje przechwycony wyjątek, przekazując `e.getMessage()` jako reason.
-- **Test lokalny:** błędne poświadczenie testowe na `POST /auth/login` zwróciło `500` i `Internal server error: Bad credentials`. Test `top=0` z WA-09 zwrócił `500` z komunikatem MongoDB, kodem błędu i adresem lokalnego serwera. Nie użyto prawdziwych haseł użytkowników ani usług zewnętrznych.
-- **Zapis odpowiedzi:**
-  ```http
-  POST /auth/login
-  HTTP/1.1 500
-  Internal server error: Bad credentials
-  ```
-- **Zrzut ekranu:** [odpowiedź bad-login i lokalnego żądania pogody](./audit-evidence/WA08-http-responses.png). Żądanie pogody w zrzucie wykonano z frontendu localhost; testy z ustawionymi nagłówkami `Origin` opisano niżej.
-- **Scenariusz / wpływ:** błędne logowanie jest klasyfikowane jako błąd serwera zamiast kontrolowanej odpowiedzi uwierzytelniania; inne wyjątki mogą ujawniać szczegóły implementacji i upstreamu.
-- **Rekomendacja:** zwracać klientowi ogólny komunikat, a szczegóły wyjątku rejestrować po stronie serwera bez ujawniania sekretów.
-
-### WA-10. Nielimitowane wywołania reverse geocoding (waga średnia)
+### 4. WA-04. Nielimitowane wywołania reverse geocoding (waga średnia)
 
 - **Waga:** średnia. Możliwy skutek to wykorzystanie limitu zewnętrznego API lub ograniczenie dostępności integracji; faktycznej blokady ani naruszenia limitu nie testowano.
 - **Kategoria:** A06 Insecure Design. Mapowanie prawidłowe: brak limitowania zachowania, które może nieproporcjonalnie zużywać ograniczony zasób zewnętrzny, jest problemem projektu/odporności.
@@ -251,11 +226,30 @@ WA-11 i WA-12 są osobno opisane jako ustalenia testów, które nie wykazały ni
   authenticated request 2: /forecast, /reverse
   unauthenticated request: /forecast
   ```
-- **Scenariusz / wpływ:** powtarzane żądania pogody z sesją użytkownika mogą powodować powtarzane wywołania z backendu do Nominatim. Mogłoby to wyczerpać dozwolony budżet żądań lub doprowadzić do ograniczenia ruchu z adresu serwera. Nie wysłano żadnych żądań do Nominatim.
+- **Scenariusz / wpływ:** powtarzane żądania pogody z sesją użytkownika mogą powodować powtarzane wywołania z backendu do Nominatim. Mogłoby to wyczerpać dozwolony budżet żądań lub doprowadzić do ograniczenia ruchu z adresu serwera. Pierwotne testy używały stubu i nie kontaktowały się z Nominatim; dla późniejszego żądania Burp WA-07 nie zachowano logu upstream, więc jego cel nie jest potwierdzony.
 - **Rekomendacja:** cache’ować wynik geocodingu oraz ograniczyć częstotliwość żądań, z uwzględnieniem zasad używania Nominatim.
 - **Bezpieczna weryfikacja:** test jednostkowy z mockiem `GeographyApiFacade`/`RestTemplate`, sprawdzający liczbę wywołań dla symulowanych żądań; bez ruchu do usługi zewnętrznej.
 
-### WA-09. Brak ograniczeń parametrów `lat`, `lon` i `top` (waga niska)
+### 5. WA-05. Zwracanie treści wyjątków klientowi (waga średnia)
+
+- **Waga:** średnia. Treść zależy od wyjątku i może ujawniać szczegóły implementacji albo błędy dalszych usług; nie wykazano ujawnienia konkretnych danych w odpowiedzi runtime.
+- **Kategoria:** A10 Mishandling of Exceptional Conditions. Mapowanie prawidłowe; oficjalna kategoria obejmuje nieprawidłową obsługę błędów i wrażliwe komunikaty błędów (m.in. CWE-209). Nie klasyfikowano tego jako A02, ponieważ głównym mechanizmem jest obsługa wyjątków.
+- **Lokalizacja:** `backend/src/main/java/weather/forecast/app/common/GlobalExceptionHandler.java:14-18, 32-35`; `backend/src/main/java/weather/forecast/app/weather/WeatherController.java:41-42, 57-58`.
+- **Podatny fragment:**
+  ```java
+  @ExceptionHandler(Exception.class)
+  public ResponseEntity<String> handleOtherErrors(Exception ex) {
+      return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+              .body("Internal server error: " + ex.getMessage());
+  }
+  ```
+- **Dowód:** handler `ResponseStatusException` zwraca `ex.getReason()`, handler ogólny zwraca `"Internal server error: " + ex.getMessage()`, a kontroler pogody opakowuje przechwycony wyjątek, przekazując `e.getMessage()` jako reason.
+- **Test Burp:** niepoprawne dane logowania przez frontendowy endpoint Next.js `POST /api/auth/login` zwróciły `401 Unauthorized`, więc logowanie zostało odrzucone. Body nadal zawierało `{"message":"Internal server error: Bad credentials"}`. Jest to poprawna odmowa uwierzytelnienia, ale potwierdza ujawnienie treści błędu klientowi.
+- **Dowód Burp:** [niepoprawne hasło — frontendowy endpoint logowania, 401 z komunikatem błędu](<./audit-evidence/WA-05 invalid password.PNG>). Użyto wyłącznie testowego błędnego hasła.
+- **Scenariusz / wpływ:** frontend zwraca 401, ale nadal ujawnia treść wyjątku. Inne wyjątki mogą ujawniać szczegóły implementacji i upstreamu.
+- **Rekomendacja:** zwracać klientowi ogólny komunikat, a szczegóły wyjątku rejestrować po stronie serwera bez ujawniania sekretów.
+
+### 6. WA-06. Brak ograniczeń parametrów `lat`, `lon` i `top` (waga niska)
 
 - **Kategoria:** A10 Mishandling of Exceptional Conditions (główna), wtórnie A06 Insecure Design. A10 jest właściwa dla błędów wejściowych, które kończą się niekontrolowanym 500; brak domenowych ograniczeń może również wskazywać na wadliwy projekt walidacji.
 - **Lokalizacja:** `backend/src/main/java/weather/forecast/app/weather/dto/CoordinatesDto.java:10-12`; `backend/src/main/java/weather/forecast/app/admin/AdminController.java:17-19`; `backend/src/main/java/weather/forecast/app/admin/AdminService.java:27-32`.
@@ -269,19 +263,12 @@ WA-11 i WA-12 są osobno opisane jako ustalenia testów, które nie wykazały ni
       return ResponseEntity.ok(adminService.getStats(top));
   }
   ```
-- **Dowód i test lokalny:** `lat=999&lon=999`, `lat=91&lon=181` oraz `lat=NaN&lon=Infinity` zwróciły `200` przez lokalny stub; kod zawija współrzędne modulo, a nie odrzuca ich. Na adminowym `/v1/admin/stats`, `top=0` i `top=-1` zwróciły `500`; `top=1000000` zwrócił `200`, a `top=abc` zwrócił `400`. Brakujący `lon` i tekstowe `lat` zwróciły `400`. Żądania pogody używały wyłącznie lokalnego stubu.
-- **Wyciąg odpowiedzi:**
-  ```text
-  GET /v1/admin/stats?top=0  -> 500 (the limit must be positive)
-  GET /v1/admin/stats?top=-1 -> 500 (invalid negative limit)
-  GET /v1/admin/stats?top=1000000 -> 200
-  GET /v1/admin/stats?top=abc -> 400
-  GET /v1/weather/today?lat=999&lon=999 -> 200 (local stub)
-  ```
-- **Skutek i ograniczenia:** ujemne/zerowe `top` wywołuje wyjątek MongoDB, którego szczegóły trafiają do odpowiedzi (szczegół błędu opisano w WA-08). Endpoint statystyk jest ograniczony do administratora, co ogranicza możliwość wykorzystania. Nie wykazano przeciążenia bazy przez duże `top`; zapytanie `1000000` wykonano na pustej testowej kolekcji.
+- **Skutek i ograniczenia:** `top=0` wywołuje wyjątek MongoDB, którego szczegóły trafiły do odpowiedzi Burp. Endpoint statystyk jest ograniczony do administratora, co ogranicza możliwość wykorzystania. Zachowania pozostałych wartości parametrów nie testowano w Burp.
 - **Rekomendacja:** walidować współrzędne na wejściu i odrzucać wartości poza zakresami geograficznymi; ograniczyć `top` do dodatniego, rozsądnego maksimum oraz zwracać 4xx dla niepoprawnych wartości.
+- **Test Burp:** `GET /v1/admin/stats?top=0` zwróciło `500`. Body ujawniło wyjątek MongoDB, w tym kod `15958`, komunikat `the limit must be positive` oraz nazwę hosta usługi `mongo:27017`. To potwierdza brak kontrolowanej obsługi tego przypadku.
+- **Dowód Burp:** [`top=0` — 500 ze szczegółami błędu MongoDB](<./audit-evidence/WA-06 top 1.PNG>). Nie testowano dużych wartości `top`.
 
-### WA-11. Dwie konfiguracje CORS — Render jest blokowany, obca domena również
+### 7. WA-07. Niespójna konfiguracja CORS; testowany obcy origin odrzucony
 
 - **Obserwacja:** `SecurityConfig.java:36-43` dopuszcza `http://localhost:3000`; `CorsConfig.java:14-18` dodaje również domenę Render dla `/v1/**` i deklaruje tylko metodę `GET`.
 - **Konfiguracje:**
@@ -293,17 +280,11 @@ WA-11 i WA-12 są osobno opisane jako ustalenia testów, które nie wykazały ni
   // Spring MVC CORS
   .allowedOrigins("http://localhost:3000", "https://whatstheweather-yg8k.onrender.com")
   ```
-- **Test lokalny:** `OPTIONS /v1/weather/today` z `Origin: http://localhost:3000` zwróciło `200`, `Access-Control-Allow-Origin: http://localhost:3000` i `Access-Control-Allow-Credentials: true`. Origin domeny Render oraz `https://evil.example` zwróciły `403` bez nagłówka `Access-Control-Allow-Origin`.
-- **Macierz preflight:**
-  ```text
-  Origin localhost: 200, ACAO=http://localhost:3000, credentials=true
-  Origin Render:    403, ACAO absent
-  Origin evil:      403, ACAO absent
-  ```
-- **Wynik i kategoria:** A02 Security Misconfiguration. Efektywna konfiguracja blokuje domenę Render mimo wpisu w `CorsConfig`; obca domena również jest blokowana. Nie potwierdzono obejścia CORS ani ujawnienia danych, więc nie klasyfikujemy tego jako podatności dającej nieautoryzowany dostęp. Jest to potwierdzona niespójność wdrożeniowa, która może uniemożliwić bezpośrednie wywołania API z frontendu Render.
-- **Uwaga do zrzutu WA-08:** `allowOrigin: null` oznacza, że kod przeglądarkowy nie może odczytać tego nagłówka przez Fetch API, a nie że odpowiedź serwera go nie zawiera. Wartości preflight `Access-Control-Allow-*` z bezpośredniego testu HTTP podano powyżej.
+- **Wynik i kategoria:** A02 Security Misconfiguration. Przegląd kodu wykazał rozbieżne listy dozwolonych originów w konfiguracji Spring Security i Spring MVC. Test Burp potwierdził odpowiedź dla localhost oraz odrzucenie testowanego obcego originu. Nie wykazano obejścia CORS ani ujawnienia danych, więc nie klasyfikujemy tego jako podatności dającej nieautoryzowany dostęp. Domena Render nie była testowana w Burp.
+- **Test Burp:** lokalny `GET /v1/weather/today` z `Origin: http://localhost:3000` zwrócił `200`, prognozę oraz `Access-Control-Allow-Origin: http://localhost:3000`. Ten sam endpoint z `Origin: https://bad.actor.website` zwrócił `403` i `Invalid CORS request`. Wyniki potwierdzają, że testowany zaufany origin działa, a obcy origin został odrzucony; nie wykazano dostępu cross-origin dla obcej domeny ani obejścia CORS.
+- **Dowody Burp:** [żądanie localhost — prognoza zwrócona, 200](<./audit-evidence/WA-07 get.PNG>); [żądanie z obcego origin — odrzucone, 403](<./audit-evidence/WA-07 invalid cors.PNG>). To były żądania GET, nie test preflight.
 
-### WA-12. Wylogowanie usuwa niewłaściwe ciasteczko, ale unieważnia sesję
+### 8. WA-08. Wylogowanie usuwa niewłaściwe ciasteczko, ale unieważnia sesję
 
 - **Obserwacja:** frontend przekazuje ciasteczko do backendu (`logout/route.ts:5-11`), ale sam czyści `JSESSIONID` (`:13-18`). Spring Session jest skonfigurowane w `application.properties:7-10`; nie skonfigurowano tam jawnej nazwy ciasteczka. Proxy nie przekazuje nagłówków odpowiedzi backendu.
 - **Fragment endpointu wylogowania:**
@@ -313,18 +294,11 @@ WA-11 i WA-12 są osobno opisane jako ustalenia testów, które nie wykazały ni
     "JSESSIONID=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax"
   );
   ```
-- **Test lokalny:** rejestracja testowego konta zwróciła ciasteczko `SESSION` z `HttpOnly` i `SameSite=Lax`; w HTTP localhost flaga `Secure` nie była ustawiona. Frontend wylogowania zwrócił `200` i wyczyścił `JSESSIONID`; po odpowiedzi w cookie jar nadal było `SESSION`. Ponowne użycie starego `SESSION` przy `GET /auth/me` zwróciło `401`.
-- **Wyciąg wyniku (identyfikatory ciasteczek zredagowane):**
-  ```text
-  register: SESSION=[REDACTED]; HttpOnly; SameSite=Lax
-  logout: 200; Set-Cookie JSESSIONID=[REDACTED]; Max-Age=0
-  browser cookie after logout: SESSION
-  replay old SESSION at /auth/me: 401
-  ```
-- **Wynik i kategoria:** nie potwierdzono błędu unieważnienia sesji ani obejścia uwierzytelniania, więc WA-12 nie jest zgłaszane jako podatność A07. Potwierdzono niedopasowanie nazwy ciasteczka i pozostawienie nieaktywnego identyfikatora po stronie klienta. `Secure` nie oceniano dla HTTPS/produkcji.
-- **Uwaga:** testowe konto i sesja znajdowały się wyłącznie w tymczasowej bazie bez wolumenu; nie odczytywano danych użytkowników.
+- **Wynik i kategoria:** kod frontendowy czyści `JSESSIONID`, natomiast backend korzysta z `SESSION`. Burp potwierdził, że ponowne użycie starego identyfikatora po wylogowaniu zwraca `401`; nie potwierdzono błędu unieważnienia sesji ani obejścia uwierzytelniania, więc WA-08 nie jest zgłaszane jako podatność A07. `Secure` nie oceniano dla HTTPS/produkcji.
+- **Test Burp:** po wylogowaniu stare `SESSION` wysłane do backendowego `GET /auth/me` zwróciło `401` z pustym body. To potwierdza, że ponowne użycie starego identyfikatora nie ominęło uwierzytelnienia.
+- **Dowód Burp:** [replay starego `SESSION` — `GET /auth/me` zwraca 401](<./audit-evidence/WA-08 cookie 401.PNG>).
 
-### WA-13. Brak nagłówków bezpieczeństwa w lokalnej odpowiedzi frontendu (waga niska)
+### 9. WA-09. Brak nagłówków bezpieczeństwa w lokalnej odpowiedzi frontendu (waga niska)
 
 - **Lokalizacja:** `frontend/next.config.ts:3-5`.
 - **Konfiguracja:**
@@ -332,27 +306,25 @@ WA-11 i WA-12 są osobno opisane jako ustalenia testów, które nie wykazały ni
   const nextConfig: NextConfig = {
   };
   ```
-- **Test lokalny:** `GET http://127.0.0.1:3000/login` zwrócił `200`. W odpowiedzi nie było `Content-Security-Policy`, `X-Frame-Options`, `X-Content-Type-Options` ani `Referrer-Policy`.
-- **Zrzut ekranu:** [nagłówki lokalnej odpowiedzi `/login`](./audit-evidence/WA13-frontend-headers.png).
+- **Test Burp:** `GET http://localhost:3000/login` zwrócił `200`; w odpowiedzi nie było czterech badanych nagłówków. Wynik dotyczy lokalnego Next dev, nie produkcyjnego reverse proxy. Brak HSTS w lokalnym HTTP nie dowodzi braku HSTS w HTTPS.
+- **Dowód Burp:** [lokalne `/login` — odpowiedź 200 bez badanych nagłówków](<./audit-evidence/WA-09 missing response headers.PNG>).
 - **Kategoria:** A02 Security Misconfiguration. Wynik potwierdza brak tych nagłówków w lokalnej odpowiedzi Next dev. Nie dowodzi ich braku w Render, gdzie odpowiedzi może modyfikować proxy.
 - **HSTS:** nagłówka nie było w lokalnej odpowiedzi HTTP, ale HSTS należy weryfikować przez HTTPS; ten wynik sam nie potwierdza błędu HSTS w produkcji.
 - **Rekomendacja:** skonfigurować i zweryfikować odpowiednie nagłówki na warstwie, która obsługuje odpowiedzi publiczne; dopasować CSP do zasobów aplikacji.
-
-### Dodatkowe wyniki WA-14 i WA-18
-
-- W repozytorium nie ma śledzonych plików `.class`.
-- Nie znaleziono śledzonych plików workflow pod `.github/workflows/`; w związku z tym wzmianka roadmapy o konkretnym `ci.yml` nie odpowiada zawartości tego repozytorium.
-- Pełnego skanu sekretów w historii nie wykonano, ponieważ `gitleaks` nie był dostępny. Potwierdzono jednak konkretny, śledzony plik `backend/.env` z poświadczeniem, więc WA-18 nie jest jedynie hipotezą.
-- Nie każde ustalenie wymaga osobnego zrzutu ekranu: dla testów HTTP zebrano żądania i odpowiedzi, a dla konfiguracji/SCA podano fragmenty źródeł i wyciągi skanera. Zrzuty są użyte tam, gdzie przeglądarka daje bezpośredni dowód wizualny; wartości sekretów są zawsze redagowane.
 
 ## 8. Załączniki i źródła
 
 Wartość hasła z repozytorium nie jest załączana. Nie sporządzono fikcyjnych zrzutów ani nie przedstawiono żądań do produkcji.
 
-Zrzuty lokalnego widoku odpowiedzi HTTP, nie produkcji:
+Zrzuty własnych lokalnych testów Burp, nie produkcji:
+- [WA-05: Burp — błędne logowanie przez frontend, 401 z komunikatem błędu](<./audit-evidence/WA-05 invalid password.PNG>)
+- [WA-06: Burp — `top=0`, 500 ze szczegółami MongoDB](<./audit-evidence/WA-06 top 1.PNG>)
+- [WA-07: Burp — lokalny origin zwraca prognozę](<./audit-evidence/WA-07 get.PNG>)
+- [WA-07: Burp — obcy origin odrzucony kodem 403](<./audit-evidence/WA-07 invalid cors.PNG>)
+- [WA-08: Burp — stare `SESSION` odrzucone kodem 401](<./audit-evidence/WA-08 cookie 401.PNG>)
+- [WA-09: Burp — brak badanych nagłówków na `/login`](<./audit-evidence/WA-09 missing response headers.PNG>)
 
-- [WA-08 / WA-11: odpowiedź bad-login i żądanie z lokalnego frontendu](./audit-evidence/WA08-http-responses.png)
-- [WA-13: nagłówki odpowiedzi `/login`](./audit-evidence/WA13-frontend-headers.png)
+Zrzuty Burp dla WA-06, WA-07 i WA-08 zawierają widoczne wartości ciasteczek sesyjnych, a zrzut WA-07 zawiera współrzędne żądania. Przed udostępnieniem raportu poza zespołem należy je zredagować; wartości nie są przepisywane do tekstu raportu.
 
 - OWASP Top 10:2025 — [pełna lista kategorii](https://owasp.org/Top10/2025/)
 - OWASP A02:2025 — [Security Misconfiguration](https://owasp.org/Top10/2025/A02_2025-Security_Misconfiguration/)
